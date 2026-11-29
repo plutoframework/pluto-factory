@@ -1,0 +1,93 @@
+"""Owner stand-down and manual settle end an item instead of re-running it."""
+
+from test_attention import build
+
+from pluto_factory import attention
+from pluto_factory.advisor import STOP_LABEL
+from pluto_factory.attention import answer_decision, list_decisions
+from pluto_factory.cli import main
+from pluto_factory.models import Submission
+
+
+def item(engine, **values):
+    return engine.state.submit(
+        Submission(
+            title="w",
+            instruction="i",
+            acceptance=["a"],
+            repositories=["core"],
+            **values,
+        )
+    )
+
+
+def parked(engine, options):
+    work = item(engine)
+    engine._defer(engine.state.get_work(work["id"]), "blocked")
+    decision = attention.add_decision(
+        engine.state,
+        work_id=work["id"],
+        kind="free_text",
+        question="q",
+        options=options,
+    )
+    return work, decision
+
+
+def settled(engine, work_id):
+    work = engine.state.get_work(work_id)
+    return work["phase"] == "completed" and work["control"] == "settled"
+
+
+def test_stop_option_settles_instead_of_resuming(tmp_path):
+    engine, _ = build(tmp_path)
+    work, decision = parked(
+        engine,
+        [{"label": "Retry as planned"}, {"label": STOP_LABEL}],
+    )
+    answer_decision(engine.state, decision["id"], STOP_LABEL)
+    engine.process_decisions()
+    assert settled(engine, work["id"])
+    assert (
+        "Owner stood down"
+        in (engine.state.get_work(work["id"])["data"]["already_satisfied"])
+    )
+    assert attention.get_decision(engine.state, decision["id"])["state"] == (
+        "applied"
+    )
+
+
+def test_owner_chosen_completing_option_settles_without_no_changes(tmp_path):
+    engine, _ = build(tmp_path)
+    work, decision = parked(
+        engine,
+        [{"label": "Mark as already satisfied", "completes": True}],
+    )
+    answer_decision(engine.state, decision["id"], "Mark as already satisfied")
+    engine.process_decisions()
+    assert settled(engine, work["id"])
+
+
+def test_settle_withdraws_decisions_and_releases_dependents(tmp_path):
+    engine, _ = build(tmp_path)
+    work, decision = parked(engine, [{"label": "Retry as planned"}])
+    follow = item(engine, depends_on=[work["id"]])
+    assert not engine.state.dependency_status(follow["id"])["ready"]
+    result = engine.settle(work["id"], "handled by hand")
+    assert result["changed"] and settled(engine, work["id"])
+    assert attention.get_decision(engine.state, decision["id"])["state"] == (
+        "withdrawn"
+    )
+    assert not list_decisions(engine.state, {"open"})
+    assert engine.state.dependency_status(follow["id"])["ready"]
+    # Idempotent: a second settle is a no-op.
+    assert not engine.settle(work["id"])["changed"]
+
+
+def test_settle_cli(tmp_path, capsys):
+    engine, _ = build(tmp_path)
+    work = item(engine)
+    home = str(engine.home)
+    assert main(["--json", "settle", "--home", home, "--work", work["id"]]) == 0
+    assert settled(engine, work["id"])
+    assert '"settled": true' in capsys.readouterr().out
