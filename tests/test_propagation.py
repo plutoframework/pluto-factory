@@ -277,3 +277,15 @@ def test_unconfigured_chain_keeps_the_original_behaviour(tmp_path):
     gh2.remote[(UPSTREAM, 7)] = CLOSED
     engine.attention(force=True)
     assert engine.state.dependency_status(work["id"])["ready"]
+
+
+def test_owner_settled_item_never_propagates(tmp_path):
+    engine, gh, work = receiver(tmp_path)
+    engine.settle(work["id"], "source issue deleted")
+    assert engine.propagate() == 0
+    assert not [
+        w
+        for w in engine.state.list_work()
+        if w["payload"]["source"] == "propagation"
+    ]
+    assert not gh.posted

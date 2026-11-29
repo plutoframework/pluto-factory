@@ -2499,6 +2499,8 @@ class Engine:
     def _complete_satisfied(self, work, reason, owner=False):
         """Close an item whose goal is already met; the chain continues."""
         data = {**work["data"], "already_satisfied": reason}
+        if owner:
+            data["owner_settled"] = True  # never propagates downstream
         try:
             self.state.update_work(
                 work["id"],
