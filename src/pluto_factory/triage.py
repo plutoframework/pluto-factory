@@ -324,6 +324,19 @@ class TriageRunner:
             return False
         return not policy.watch_label or policy.watch_label in labels
 
+    def _asking(self, row):
+        """Whether an awaiting_human issue still has a live owner question."""
+        if not row["decision_id"]:
+            return False
+        decision = self.state.db.execute(
+            "SELECT state FROM decisions WHERE id=?", (row["decision_id"],)
+        ).fetchone()
+        return bool(decision) and decision["state"] in {
+            "open",
+            "answered",
+            "auto_pending",
+        }
+
     def _row(self, slug, number):
         return self.state.db.execute(
             "SELECT * FROM triage_issues WHERE slug=? AND number=?",
@@ -341,7 +354,9 @@ class TriageRunner:
             if row["state"] == "accepting":
                 self._deliver(slug, number, row)  # resume after a crash
                 return 1
-            if row["state"] != "retriage":
+            if row["state"] == "awaiting_human" and not self._asking(row):
+                pass  # its question was withdrawn: nobody would answer
+            elif row["state"] != "retriage":
                 return 0  # this exact issue version was already triaged
         author = ((issue.get("user") or {}).get("login") or "").strip()
         trusted = self._trusted(slug, author)

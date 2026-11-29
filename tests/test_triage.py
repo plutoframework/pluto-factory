@@ -7,7 +7,11 @@ import pytest
 from test_attention import build
 
 from pluto_factory import attention
-from pluto_factory.attention import answer_decision, list_decisions
+from pluto_factory.attention import (
+    answer_decision,
+    list_decisions,
+    withdraw_decision,
+)
 from pluto_factory.config import triage_prompt
 from pluto_factory.models import TriagePolicy
 from pluto_factory.triage import (
@@ -587,3 +591,17 @@ def test_sanitizing_keeps_structure_strict():
     one = {**advice_block(), "options": advice_block()["options"][:1]}
     with pytest.raises(ValueError):
         TriageResult.model_validate({"outcome": "NEEDS_HUMAN", "advice": one})
+
+
+def test_awaiting_human_with_withdrawn_question_retriages(tmp_path):
+    replies = [{"outcome": "NEEDS_HUMAN", "advice": advice_block()}, SPEC]
+    engine, gh, seen = setup(tmp_path, lambda: replies.pop(0))
+    gh.add(author="owner-acct")
+    poll(engine)
+    (decision,) = list_decisions(engine.state, {"open"})
+    poll(engine)
+    assert len(seen) == 1  # still asking: nothing re-runs
+    withdraw_decision(engine.state, decision["id"])
+    poll(engine)
+    assert len(seen) == 2  # nobody would answer: triage runs again
+    assert gh.labels[1] == ["factory:ready"]

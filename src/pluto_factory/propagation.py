@@ -124,6 +124,8 @@ def propagate(state, adapter, config):
         prop = work["data"].get("propagation")
         if prop and prop.get("done_posted"):
             continue
+        if prop is None and work["data"].get("owner_settled"):
+            continue  # the owner ended it; nothing landed to propagate
         match = SOURCE.fullmatch(work.get("source_key") or "")
         if not match:
             continue

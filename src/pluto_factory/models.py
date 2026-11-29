@@ -64,6 +64,10 @@ class AdvisorPolicy(Contract):
 
     reasoning: str = "high"
     reference_paths: list[str] = Field(default_factory=list)
+    # Fast-forward clean reference checkouts on their default branch from
+    # origin, so triage and the advisor never read a stale library.
+    # Opt-in: only for checkouts dedicated to the factory.
+    refresh_references: bool = False
 
     @field_validator("reference_paths")
     @classmethod
