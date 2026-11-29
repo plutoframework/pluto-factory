@@ -61,6 +61,9 @@ UPSTREAM_TITLE_CHARS = 80
 UPSTREAM_FIELD_CHARS = 2000
 
 
+STOP_LABEL = "Stop; I will handle it manually"
+
+
 class UpstreamPayload(Contract):
     """Public-audience issue text: library terms only, no private context."""
 
@@ -373,9 +376,9 @@ def fallback_advice(reason: str, *, pull_request: bool = False) -> Advice:
                 recommended=True,
             ),
             AdviceOption(
-                label="Stop; I will handle it manually",
-                effect="Resume with guidance to stand down.",
-                tradeoff="No progress until owner acts.",
+                label=STOP_LABEL,
+                effect="Settle the item; the owner finishes it outside the factory.",
+                tradeoff="The factory does no more work on it.",
             ),
         ]
         why = "Cheapest first step; reversible."

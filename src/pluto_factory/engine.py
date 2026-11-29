@@ -17,8 +17,15 @@ from .acceptance import (
     citable_ids,
     current_evidence,
 )
-from .advisor import Advisor, evidence_packet, fallback_advice, terse
+from .advisor import (
+    STOP_LABEL,
+    Advisor,
+    evidence_packet,
+    fallback_advice,
+    terse,
+)
 from .attention import (
+    AUTO_BY,
     GAP_RESUME,
     add_decision,
     answer_decision,
@@ -943,7 +950,23 @@ class Engine:
             slug, _, number = proposal["pr"].rpartition("#")
             self.tracker.grant(slug, int(number))
         option = chosen_option(decision)
-        if proposal.get("no_changes") and (option or {}).get("completes"):
+        by_owner = (decision.get("answered_by") or "owner") != AUTO_BY
+        if (
+            decision["work_id"]
+            and by_owner
+            and not decision["custom"]
+            and (option or {}).get("label") == STOP_LABEL
+        ):
+            self.settle(
+                decision["work_id"],
+                f"Owner stood down: {decision['answer']}",
+                keep=decision["id"],
+            )
+            mark_applied(self.state, decision["id"], detail)
+            return
+        if (option or {}).get("completes") and (
+            proposal.get("no_changes") or (by_owner and decision["work_id"])
+        ):
             work = self.state.get_work(decision["work_id"])
             if not self._complete_satisfied(
                 work, f"Owner confirmed: {decision['answer']}"
@@ -2473,12 +2496,13 @@ class Engine:
             event="work.revision_requested",
         )
 
-    def _complete_satisfied(self, work, reason):
+    def _complete_satisfied(self, work, reason, owner=False):
         """Close an item whose goal is already met; the chain continues."""
         data = {**work["data"], "already_satisfied": reason}
         try:
             self.state.update_work(
                 work["id"],
+                owner=owner,
                 phase="completed",
                 control="settled",
                 current_run=None,
@@ -2804,6 +2828,30 @@ class Engine:
             item.get("outcome") in {"stopped", "exited"} for item in handoffs
         )
         return result
+
+    def settle(self, work_id, reason="", keep=None):
+        """Owner ends an item: completed and settled, no push, no retries.
+
+        Open decisions for the item are withdrawn (except ``keep``, the one
+        being applied) so nothing re-raises it; dependents may proceed.
+        """
+        if not work_id:
+            raise ValueError("settle requires --work")
+        reason = (reason or "").strip() or "Owner settled the item"
+        work = self.state.get_work(work_id)
+        if work["phase"] == "completed" and work["control"] == "settled":
+            return {"settled": True, "work_id": work_id, "changed": False}
+        if work["current_run"]:
+            self.pause(work_id)  # interrupt the live worker first
+            work = self.state.get_work(work_id)
+        for decision in list_decisions(
+            self.state, {"open", "answered", "auto_pending"}
+        ):
+            if decision["work_id"] == work_id and decision["id"] != keep:
+                withdraw_decision(self.state, decision["id"])
+        if not self._complete_satisfied(work, reason, owner=True):
+            raise ValueError("work item could not be settled")
+        return {"settled": True, "work_id": work_id, "changed": True}
 
     def resume(self, work_id=None, guidance=None, author="human"):
         if guidance:

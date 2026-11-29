@@ -207,6 +207,13 @@ def parser() -> argparse.ArgumentParser:
             "--watch", action=argparse.BooleanOptionalAction, default=None
         )
 
+    settle = commands.add_parser(
+        "settle", help="End a work item as handled; no push, no retries"
+    )
+    _common(settle)
+    settle.add_argument("--work", required=True, help="Work item to settle")
+    settle.add_argument("--reason", default="", help="Recorded with the item")
+
     for name in ("inspect", "doctor", "pause", "resume", "notifications"):
         command = commands.add_parser(name)
         _common(command)
@@ -1280,6 +1287,8 @@ def execute(args: argparse.Namespace) -> dict:
         )
     if args.command == "pause":
         return Engine(home).pause(args.work)
+    if args.command == "settle":
+        return Engine(home).settle(args.work, args.reason)
     if args.command == "notifications":
         return Engine(home).flush_notifications()
     if args.max_seconds is not None and args.max_seconds <= 0:
