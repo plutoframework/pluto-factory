@@ -354,12 +354,13 @@ class State:
         )
 
     def satisfied_external(self) -> frozenset:
-        """External issue keys that are closed-as-completed or waived."""
+        """External issue keys closed-as-completed, waived, or with a green
+        candidate fix the factory is allowed to consume early."""
         return frozenset(
             row[0]
             for row in self.db.execute(
                 "SELECT key FROM external_issues "
-                "WHERE state IN ('completed','waived')"
+                "WHERE state IN ('completed','waived','candidate')"
             )
         )
 

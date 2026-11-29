@@ -101,6 +101,10 @@ class FrameworkPolicy(Contract):
     cli_repo: str = ""
     cli_ref: str = "main"
     cli_pins: dict[str, CliPin] = Field(default_factory=dict)
+    # Early consumption: an open fix PR by one of these GitHub logins whose
+    # checks are all green unblocks the waiting work before it merges, on a
+    # provisional pin of the PR head. Empty waits for the merge.
+    candidate_authors: list[str] = Field(default_factory=list)
 
     @field_validator("upstream")
     @classmethod

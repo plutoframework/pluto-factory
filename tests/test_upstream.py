@@ -27,6 +27,7 @@ class UpstreamGh(IssueGh):
         self.created = []
         self.remote = {}  # (slug, number) -> issue view JSON
         self.fail_create = 0
+        self.prs = {}  # (slug, number) -> PR view JSON
 
     def __call__(self, argv, **kwargs):
         if argv[:3] == ["gh", "issue", "create"]:
@@ -69,13 +70,21 @@ class UpstreamGh(IssueGh):
             slug = argv[argv.index("--repo") + 1]
             view = self.remote.get((slug, int(argv[3])), {"state": "OPEN"})
             return subprocess.CompletedProcess(argv, 0, json.dumps(view), "")
+        if argv[:3] == ["gh", "pr", "view"] and "headRefOid" in " ".join(argv):
+            self.calls.append(list(argv))
+            slug = argv[argv.index("--repo") + 1]
+            pr = self.prs.get((slug, int(argv[3])))
+            if pr is None:
+                return subprocess.CompletedProcess(argv, 1, "", "not found")
+            return subprocess.CompletedProcess(argv, 0, json.dumps(pr), "")
         return super().__call__(argv, **kwargs)
 
 
-def setup(tmp_path, mode="on_decision", mapped=True):
+def setup(tmp_path, mode="on_decision", mapped=True, candidate_authors=()):
     framework = FrameworkPolicy(
         upstream={"pluto-rbac": UPSTREAM} if mapped else {},
         file_upstream=mode,
+        candidate_authors=list(candidate_authors),
     )
     engine, _ = build(tmp_path, framework=framework)
     gh = UpstreamGh()
@@ -642,6 +651,132 @@ def test_library_names_normalize_for_own_repositories(tmp_path):
         assert engine._local_repository(name) == "core"
     assert engine._local_repository("pluto-rbac") == ""
     assert engine._local_repository("cli") == "t-plutoframework-cli"
+
+
+# --- early consumption of green candidate fixes ----------------------------
+
+HEAD = "a" * 40
+GREEN = [{"name": "check", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+
+
+def candidate_pr(author="factory-bot", checks=GREEN, **values):
+    return {
+        "state": "OPEN",
+        "isDraft": False,
+        "author": {"login": author},
+        "headRefOid": HEAD,
+        "statusCheckRollup": checks,
+        **values,
+    }
+
+
+def open_with_pr(gh, number=9):
+    gh.remote[(UPSTREAM, 7)] = {
+        "state": "OPEN",
+        "closedByPullRequestsReferences": [
+            {
+                "number": number,
+                "url": f"https://github.com/{UPSTREAM}/pull/{number}",
+            }
+        ],
+    }
+
+
+def parked(tmp_path, **kwargs):
+    engine, gh, work = setup(tmp_path, **kwargs)
+    choose_framework(engine)
+    engine.flush_upstream()
+    engine.attention(force=True)
+    assert engine.state.get_work(work["id"])["control"] == "deferred"
+    return engine, gh, work
+
+
+def test_green_candidate_pr_resumes_on_provisional_pin(tmp_path):
+    engine, gh, work = parked(tmp_path, candidate_authors=["Factory-Bot"])
+    open_with_pr(gh)
+    gh.prs[(UPSTREAM, 9)] = candidate_pr()
+    engine.attention(force=True)
+    resumed = engine.state.get_work(work["id"])
+    assert resumed["control"] == "ready"
+    assert engine.state.dependency_status(work["id"])["ready"]
+    (guidance,) = engine.state.guidance(work["id"])
+    assert f"PR {UPSTREAM}#9" in guidance["text"]
+    assert f"@{HEAD[:12]}" in guidance["text"]
+    assert "provisionally" in guidance["text"]
+    # Polling again while still open does not repeat the resume.
+    engine.attention(force=True)
+    assert len(engine.state.guidance(work["id"])) == 1
+
+
+def test_merge_after_candidate_asks_for_repin(tmp_path):
+    engine, gh, work = parked(tmp_path, candidate_authors=["factory-bot"])
+    open_with_pr(gh)
+    gh.prs[(UPSTREAM, 9)] = candidate_pr()
+    engine.attention(force=True)
+    gh.remote[(UPSTREAM, 7)] = {
+        "state": "CLOSED",
+        "stateReason": "COMPLETED",
+        "closedByPullRequestsReferences": [
+            {"number": 9, "url": f"https://github.com/{UPSTREAM}/pull/9"}
+        ],
+    }
+    engine.attention(force=True)
+    texts = [g["text"] for g in engine.state.guidance(work["id"])]
+    assert len(texts) == 2 and "Replace the provisional pin" in texts[-1]
+
+
+def test_repin_for_finished_work_becomes_follow_up(tmp_path):
+    engine, gh, work = parked(tmp_path, candidate_authors=["factory-bot"])
+    open_with_pr(gh)
+    gh.prs[(UPSTREAM, 9)] = candidate_pr()
+    engine.attention(force=True)
+    with engine.state.db:
+        engine.state.db.execute(
+            "UPDATE work SET phase='completed' WHERE id=?", (work["id"],)
+        )
+    engine._upstream_fixed(work["id"], UPSTREAM, 7, "PR x#9", repin=True)
+    engine._upstream_fixed(work["id"], UPSTREAM, 7, "PR x#9", repin=True)
+    follow = [
+        w for w in engine.state.list_work() if w["title"].startswith("Re-pin")
+    ]
+    assert len(follow) == 1
+
+
+def test_candidate_requires_allowlisted_author_and_green_checks(tmp_path):
+    pending = [{"name": "check", "status": "IN_PROGRESS", "conclusion": ""}]
+    failing = [
+        {"name": "check", "status": "COMPLETED", "conclusion": "FAILURE"}
+    ]
+    for pr in (
+        candidate_pr(author="stranger"),
+        candidate_pr(checks=pending),
+        candidate_pr(checks=failing),
+        candidate_pr(checks=[]),
+        candidate_pr(isDraft=True),
+    ):
+        engine, gh, work = parked(
+            _dir(tmp_path, pr), candidate_authors=["factory-bot"]
+        )
+        open_with_pr(gh)
+        gh.prs[(UPSTREAM, 9)] = pr
+        engine.attention(force=True)
+        assert engine.state.get_work(work["id"])["control"] == "deferred"
+        assert not engine.state.guidance(work["id"])
+
+
+def test_candidates_disabled_without_authors(tmp_path):
+    engine, gh, work = parked(tmp_path)
+    open_with_pr(gh)
+    gh.prs[(UPSTREAM, 9)] = candidate_pr()
+    engine.attention(force=True)
+    assert engine.state.get_work(work["id"])["control"] == "deferred"
+    assert not any(c[:3] == ["gh", "pr", "view"] for c in gh.calls)
+
+
+def _dir(tmp_path, pr):
+    path = tmp_path / str(id(pr))
+    path.mkdir()
+    return path
 
 
 def test_hex_looking_words_are_not_private_shas(tmp_path):
