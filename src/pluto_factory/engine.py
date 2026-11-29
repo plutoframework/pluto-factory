@@ -79,6 +79,7 @@ from .pr_tracker import (
 from .propagation import already_satisfied, propagate
 from .ratelimit import transcript_failure
 from .recovery import plan_recovery
+from .references import refresh_references
 from .scheduler import Scheduler
 from .state import State, StateConflict, identity
 from .steppool import StepPool
@@ -779,6 +780,7 @@ class Engine:
         self.flush_issue_comments()
         if self.state.is_paused():
             return
+        refresh_references(self.state, self.config, force=force)
         try:
             self.triage.poll(force=force)
         except GitHubFailure as error:
