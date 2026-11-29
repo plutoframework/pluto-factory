@@ -2502,7 +2502,7 @@ class Engine:
         try:
             self.state.update_work(
                 work["id"],
-                allow_paused=owner,
+                owner=owner,
                 phase="completed",
                 control="settled",
                 current_run=None,

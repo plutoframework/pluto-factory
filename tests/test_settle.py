@@ -111,3 +111,19 @@ def test_settle_works_while_the_factory_is_paused(tmp_path):
     engine.pause()
     assert engine.settle(work["id"])["changed"]
     assert settled(engine, work["id"])
+
+
+def test_settle_completes_an_item_with_untracked_pull_requests(tmp_path):
+    import json
+
+    engine, _ = build(tmp_path)
+    work = item(engine)
+    data = {"pull_requests": [{"url": "https://github.com/o/r/pull/85"}]}
+    with engine.state.db:
+        engine.state.db.execute(
+            "UPDATE work SET phase='awaiting_merge',data=? WHERE id=?",
+            (json.dumps(data), work["id"]),
+        )
+    engine.pause(work["id"])
+    assert engine.settle(work["id"], "merged by hand")["changed"]
+    assert settled(engine, work["id"])
