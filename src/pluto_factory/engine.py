@@ -1202,17 +1202,50 @@ class Engine:
             self.state.event("upstream.failed", "factory", {"code": error.code})
             return 0
 
-    def _upstream_fixed(self, work_id, slug, number, closing, cli_revision=""):
-        """An upstream issue closed as completed: resume the parked work."""
+    def _upstream_fixed(
+        self,
+        work_id,
+        slug,
+        number,
+        closing,
+        cli_revision="",
+        candidate="",
+        repin=False,
+    ):
+        """An upstream fix is consumable: resume the parked work.
+
+        ``candidate`` is the head of a green, unmerged fix PR (provisional
+        pin); ``repin`` marks the later merge of such a candidate. A re-pin
+        for work that already finished becomes its own follow-up item.
+        """
         for gap in list_decisions(self.state, {"open"}):
             if gap["kind"] == "framework_gap" and gap["work_id"] == work_id:
                 withdraw_decision(self.state, gap["id"])
         work = self.state.get_work(work_id)
-        self.state.add_guidance(
-            work_id,
-            fixed_guidance(slug, number, closing, cli_revision),
-            "coordinator",
+        guidance = fixed_guidance(
+            slug,
+            number,
+            closing,
+            cli_revision,
+            candidate=candidate,
+            repin=repin,
         )
+        if repin and work["phase"] in {"awaiting_merge", "completed"}:
+            self.state.submit(
+                Submission(
+                    title=f"Re-pin {slug} to merged fix #{number}",
+                    instruction=guidance,
+                    acceptance=[
+                        "No dependency pins an unmerged upstream commit",
+                        "Checks pass",
+                    ],
+                    repositories=list(work["payload"]["repositories"]),
+                    source="upstream-repin",
+                    delivery_key=f"repin:{work_id}:{slug}#{number}",
+                )
+            )
+            return
+        self.state.add_guidance(work_id, guidance, "coordinator")
         if work["control"] in {"deferred", "quarantined", "backoff"}:
             self.state.resume(work_id)
 

@@ -4,7 +4,9 @@ A chosen framework option files an issue in the mapped upstream repository
 (the label its factory's intake watches), links it on the source issue, and
 makes the blocked work wait on it. External dependencies are then polled on
 the GitHub cadence: closed-as-completed resumes the work, not-planned asks
-the owner.
+the owner. With ``framework.candidate_authors`` set, an open fix PR by a
+listed author with all checks green resumes the work early on a provisional
+pin of the PR head; the merge later asks for a re-pin.
 """
 
 import hashlib
@@ -17,6 +19,7 @@ import time
 
 from . import attention
 from .github import GitHubFailure
+from .github_checks import merge_check_status
 from .propagation import fix_status
 
 SLUG = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -570,7 +573,31 @@ def poll_external(state, adapter, config, resume, *, force=False):
                     "(key,slug,number) VALUES (?,?,?)",
                     (key, slug, number),
                 )
+            if known and known["state"] == "candidate":
+                continue
+            candidate = green_candidate(adapter, config, slug, view)
+            if candidate is None:
+                continue
+            closing = f"PR {candidate['slug']}#{candidate['number']}"
+            with state.db:
+                state.db.execute(
+                    "UPDATE external_issues SET state='candidate',closing=?,"
+                    "checked=? WHERE key=?",
+                    (f"{closing} at {candidate['head']}", time.time(), key),
+                )
+            state.event(
+                "external.candidate",
+                "factory",
+                {"issue": key, "closing": closing, "head": candidate["head"]},
+                f"external-candidate:{key}:{candidate['head']}",
+            )
+            changed.append(key)
+            for work_id in work_ids:
+                resume(
+                    work_id, slug, number, closing, candidate=candidate["head"]
+                )
             continue
+        was_candidate = bool(known) and known["state"] == "candidate"
         reason = str(view.get("stateReason") or "COMPLETED").upper()
         outcome = "not_planned" if reason == "NOT_PLANNED" else "completed"
         closing = closing_reference(view)
@@ -611,22 +638,85 @@ def poll_external(state, adapter, config, resume, *, force=False):
         changed.append(key)
         for work_id in work_ids:
             if outcome == "completed":
-                if cli_revision:
-                    resume(
-                        work_id,
-                        slug,
-                        number,
-                        closing,
-                        cli_revision=cli_revision,
-                    )
-                else:
-                    resume(work_id, slug, number, closing)
+                extra = {"cli_revision": cli_revision} if cli_revision else {}
+                if was_candidate:
+                    extra["repin"] = True
+                resume(work_id, slug, number, closing, **extra)
             else:
                 _ask_not_planned(state, work_id, key, slug, number)
     return changed
 
 
-def fixed_guidance(slug, number, closing, cli_revision=""):
+def green_candidate(adapter, config, slug, view):
+    """An open, non-draft fix PR by a candidate author with all checks green.
+
+    Only PRs in the issue's own repository count; the author allowlist is
+    what makes an unmerged head trustworthy enough to pin provisionally.
+    """
+    authors = {a.lower() for a in config.framework.candidate_authors}
+    if not authors:
+        return None
+    for item in view.get("closedByPullRequestsReferences") or []:
+        match = re.search(
+            r"github\.com/([^/]+/[^/]+)/pull/(\d+)", item.get("url") or ""
+        )
+        if not match or match[1].lower() != slug.lower():
+            continue
+        try:
+            pr = adapter._json(
+                [
+                    "gh",
+                    "pr",
+                    "view",
+                    match[2],
+                    "--repo",
+                    match[1],
+                    "--json",
+                    "state,isDraft,author,headRefOid,statusCheckRollup",
+                ]
+            )
+        except (GitHubFailure, ValueError, json.JSONDecodeError):
+            continue
+        login = str((pr.get("author") or {}).get("login") or "").lower()
+        head = pr.get("headRefOid") or ""
+        if (
+            str(pr.get("state") or "").upper() != "OPEN"
+            or pr.get("isDraft")
+            or login not in authors
+            or not head
+        ):
+            continue
+        checks = merge_check_status(
+            {
+                "head": head,
+                "observed_head": head,
+                "checks": pr.get("statusCheckRollup") or [],
+            },
+            [],
+        )
+        if checks["ready"] and checks["successful"]:
+            return {"slug": match[1], "number": int(match[2]), "head": head}
+    return None
+
+
+def fixed_guidance(
+    slug, number, closing, cli_revision="", candidate="", repin=False
+):
+    if candidate:
+        return (
+            f"Upstream {slug}#{number} has an unmerged fix ({closing}) with "
+            f"all checks green at commit {candidate}. Pin the affected "
+            f"{slug} module(s) to that commit provisionally (for Go: "
+            f"`go get <module>@{candidate[:12]}`), then continue. Report "
+            f"on {slug}#{number} if the fix does not resolve the problem. "
+            "The factory asks for a re-pin once it merges."
+        )
+    if repin:
+        return (
+            f"Upstream {slug}#{number} merged ({closing}). Replace the "
+            "provisional pin of the unmerged fix with the merged revision "
+            "(or a CLI revision that includes it), then continue."
+        )
     if cli_revision:
         return (
             f"Upstream {slug}#{number} fixed ({closing}) and consumable "
