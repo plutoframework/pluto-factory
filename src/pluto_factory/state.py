@@ -481,9 +481,12 @@ class State:
         event="work.updated",
         notice=None,
         mutate=None,
+        allow_paused=False,
         **values,
     ):
         """Update a work row atomically.
+
+        ``allow_paused`` is for owner actions (settle) that end a paused item.
 
         ``mutate(data)`` runs inside the write transaction on the row's
         current data (edit in place or return a new dict): the preferred
@@ -509,7 +512,9 @@ class State:
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             current = self.get_work(work_id)
-            if current["control"] == "paused" or self.is_paused():
+            if not allow_paused and (
+                current["control"] == "paused" or self.is_paused()
+            ):
                 raise StateConflict("factory or work item is paused")
             if mutate is not None:
                 data = current["data"]

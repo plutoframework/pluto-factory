@@ -2496,12 +2496,13 @@ class Engine:
             event="work.revision_requested",
         )
 
-    def _complete_satisfied(self, work, reason):
+    def _complete_satisfied(self, work, reason, owner=False):
         """Close an item whose goal is already met; the chain continues."""
         data = {**work["data"], "already_satisfied": reason}
         try:
             self.state.update_work(
                 work["id"],
+                allow_paused=owner,
                 phase="completed",
                 control="settled",
                 current_run=None,
@@ -2848,7 +2849,7 @@ class Engine:
         ):
             if decision["work_id"] == work_id and decision["id"] != keep:
                 withdraw_decision(self.state, decision["id"])
-        if not self._complete_satisfied(work, reason):
+        if not self._complete_satisfied(work, reason, owner=True):
             raise ValueError("work item could not be settled")
         return {"settled": True, "work_id": work_id, "changed": True}
 

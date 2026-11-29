@@ -91,3 +91,23 @@ def test_settle_cli(tmp_path, capsys):
     assert main(["--json", "settle", "--home", home, "--work", work["id"]]) == 0
     assert settled(engine, work["id"])
     assert '"settled": true' in capsys.readouterr().out
+
+
+def test_settle_ends_a_paused_item_mid_review(tmp_path):
+    engine, _ = build(tmp_path)
+    work = item(engine)
+    with engine.state.db:
+        engine.state.db.execute(
+            "UPDATE work SET phase='reviewing' WHERE id=?", (work["id"],)
+        )
+    engine.pause(work["id"])
+    assert engine.settle(work["id"], "superseded")["changed"]
+    assert settled(engine, work["id"])
+
+
+def test_settle_works_while_the_factory_is_paused(tmp_path):
+    engine, _ = build(tmp_path)
+    work = item(engine)
+    engine.pause()
+    assert engine.settle(work["id"])["changed"]
+    assert settled(engine, work["id"])
