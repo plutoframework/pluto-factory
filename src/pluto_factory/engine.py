@@ -213,6 +213,9 @@ def bound_evidence(items):
     return bounded
 
 
+SATISFIED_LABEL = "Mark as already satisfied"
+
+
 class Engine:
     def __init__(self, home: Path, *, harness=None, coordinator=None):
         self.home = Path(home).resolve()
@@ -987,8 +990,16 @@ class Engine:
             )
             mark_applied(self.state, decision["id"], detail)
             return
+        # Advisor rewrites can mark any option "completes"; outside a
+        # no-changes block only the factory's own satisfied option may end an
+        # item, or a "grant a revision" answer would silently drop the work.
         if (option or {}).get("completes") and (
-            proposal.get("no_changes") or (by_owner and decision["work_id"])
+            proposal.get("no_changes")
+            or (
+                by_owner
+                and decision["work_id"]
+                and option.get("label") == SATISFIED_LABEL
+            )
         ):
             work = self.state.get_work(decision["work_id"])
             if not self._complete_satisfied(
@@ -1052,7 +1063,7 @@ class Engine:
         """
         advice = fallback_advice(reason)
         satisfied = {
-            "label": "Mark as already satisfied",
+            "label": SATISFIED_LABEL,
             "effect": "Complete the item: the change already landed.",
             "tradeoff": "Skips publishing; check main has the change.",
             "completes": True,
