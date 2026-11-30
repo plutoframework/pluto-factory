@@ -354,7 +354,9 @@ class Engine:
             for work in ready:
                 if work["current_run"]:
                     continue
-                verdict = self.scheduler.admit(work, work_items, running)
+                verdict = self.scheduler.admit(
+                    work, self._slot_holders(work_items, running), running
+                )
                 if not verdict.admitted:
                     self._note_skip(work, verdict.reason)
                     continue
@@ -365,6 +367,24 @@ class Engine:
                 self._submit(work)
                 submitted += 1
         return bool(submitted or finished)
+
+    def _slot_holders(self, work_items, running):
+        """Items that may occupy a slot: blocked waiters do not.
+
+        A mid-pipeline item waiting on a dependency or an upstream issue
+        has no run; counting it would let it starve the very work it waits
+        on (or, in an app factory, everything else).
+        """
+
+        def waiting(work):
+            if work["current_run"] or work["id"] in running:
+                return False
+            try:
+                return not self.state.dependency_status(work["id"])["ready"]
+            except ValueError:
+                return False
+
+        return [w for w in work_items if not waiting(w)]
 
     def _note_skip(self, work, reason):
         """Record why a ready item waits, once per distinct reason."""
@@ -444,9 +464,9 @@ class Engine:
 
     def active_runs(self):
         """Work items currently holding a worker slot."""
+        running = {wid: phase for wid, (_, phase) in self._running.items()}
         return self.scheduler.active(
-            self.state.list_work(),
-            {wid: phase for wid, (_, phase) in self._running.items()},
+            self._slot_holders(self.state.list_work(), running), running
         )
 
     def run(self, once=False, max_seconds=None, watch=None):
