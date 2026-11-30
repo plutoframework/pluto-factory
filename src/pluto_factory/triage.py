@@ -425,7 +425,9 @@ class TriageRunner:
         elif source == "fallback":
             self._failed(slug, number, version, issue, trusted)
         else:
-            self._needs_human(slug, number, version, issue, result.advice)
+            self._needs_human(
+                slug, number, version, issue, result.advice, trusted
+            )
         return 1
 
     def _trusted(self, slug, login):
@@ -461,6 +463,7 @@ class TriageRunner:
         advice,
         lead="",
         advice_kind="triage",
+        auto=True,
     ):
         evidence = bounded(issue)
         decision = attention.add_decision(
@@ -493,7 +496,25 @@ class TriageRunner:
         self._set(
             slug, number, state="awaiting_human", decision_id=decision["id"]
         )
+        if auto:
+            self._autopilot(decision, advice)
         return decision
+
+    def _autopilot(self, decision, advice):
+        """Under autopilot, the recommended answer applies after grace."""
+        policy = self.config.autonomy
+        if policy.mode != "autopilot":
+            return
+        prefix = decision["block_key"].rsplit(":", 1)[0] + ":"
+        if (
+            attention.auto_streak(self.state, block_prefix=prefix)
+            >= policy.autopilot_limit
+        ):
+            return
+        if attention.auto_verdict(policy, advice)[0]:
+            attention.set_auto_pending(
+                self.state, decision["id"], advice, policy.grace_seconds
+            )
 
     def _failed(self, slug, number, version, issue, trusted):
         """Model triage failed: one meaningful option set, with the reason."""
@@ -556,8 +577,10 @@ class TriageRunner:
         )
         self._decision(slug, number, version, issue, advice, lead=reason)
 
-    def _needs_human(self, slug, number, version, issue, advice):
-        self._decision(slug, number, version, issue, advice)
+    def _needs_human(self, slug, number, version, issue, advice, trusted):
+        # An automatic answer counts as owner guidance on re-triage, so only
+        # trusted authors' issues may be answered by autopilot.
+        self._decision(slug, number, version, issue, advice, auto=trusted)
 
     def _cap(self, slug, number, version, issue, author, spec):
         """Untrusted author: triage may not accept; the owner decides."""
@@ -592,7 +615,8 @@ class TriageRunner:
             }
         )
         self._set(slug, number, spec=json.dumps(spec.model_dump()))
-        self._decision(slug, number, version, issue, advice)
+        # Never auto-approve an untrusted author's request.
+        self._decision(slug, number, version, issue, advice, auto=False)
 
     def _set(self, slug, number, **fields):
         assignments = ",".join(f"{key}=?" for key in fields)

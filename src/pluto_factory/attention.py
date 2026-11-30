@@ -439,6 +439,8 @@ def auto_verdict(policy, advice, option_of=None, packet=None):
     """Deterministic gate: (ok, why-not). The model never overrides it."""
     from .advisor import AUTO_CATEGORIES
 
+    if policy.mode == "autopilot":
+        return _autopilot_verdict(policy, advice, packet)
     if policy.mode != "auto_obvious":
         return False, "autonomy mode is ask_all"
     if advice.autonomy != "auto":
@@ -475,12 +477,57 @@ def auto_verdict(policy, advice, option_of=None, packet=None):
     return True, ""
 
 
+def _autopilot_verdict(policy, advice, packet):
+    """Autopilot: the recommendation is the answer, bar hard safety checks."""
+    category = getattr(advice, "category", "other")
+    if category in policy.always_ask:
+        return False, f"category {category} always asks"
+    chosen = [o for o in advice.options if o.recommended]
+    if len(chosen) != 1:
+        return False, "no single recommended option"
+    if category == "resume_after_fix" and not (packet or {}).get(
+        "fix_verified"
+    ):
+        return False, "framework fix is not verified by the factory"
+    if category == "config_change":
+        change = advice.config_change
+        bound = policy.max_config.get(change.key)
+        if (
+            change.key not in CONFIG_KEYS
+            or bound is None
+            or change.value < 0
+            or change.value > bound
+        ):
+            return False, "config change outside max_config"
+    return True, ""
+
+
+def auto_streak(state, *, work_id=None, block_prefix=None):
+    """Automatic answers since the owner last answered (item or issue)."""
+    if work_id:
+        where, arg = "work_id=?", work_id
+    else:
+        where, arg = "block_key LIKE ?", f"{block_prefix}%"
+    row = state.db.execute(
+        "SELECT MAX(created) FROM decisions WHERE "
+        f"{where} AND answered_by IS NOT NULL AND answered_by!=?",
+        (arg, AUTO_BY),
+    ).fetchone()
+    since = row[0] or 0
+    return state.db.execute(
+        f"SELECT COUNT(*) FROM decisions WHERE {where} AND created>? "
+        "AND (answered_by=? OR state='auto_pending')",
+        (arg, since, AUTO_BY),
+    ).fetchone()[0]
+
+
 def set_auto_pending(state, decision_id, advice, grace_seconds):
     """Hold the advisor's recommended answer for the grace window."""
     option = next(o for o in advice.options if o.recommended)
     answer = option.label
     kind, proposal, options = None, None, None
-    if advice.category == "config_change":
+    category = getattr(advice, "category", "other")
+    if category == "config_change":
         change = advice.config_change
         proposal = validate_proposal({"key": change.key, "value": change.value})
         kind, answer = "config", "Apply"
@@ -488,9 +535,9 @@ def set_auto_pending(state, decision_id, advice, grace_seconds):
             [{"label": "Apply", "recommended": True}, {"label": "Decline"}]
         )
     auto = {
-        "category": advice.category,
-        "reason": advice.autonomy_reason,
-        "confidence": advice.confidence,
+        "category": category,
+        "reason": getattr(advice, "autonomy_reason", "") or advice.why,
+        "confidence": getattr(advice, "confidence", ""),
         "answer": answer,
         "apply_at": time.time() + grace_seconds,
         "status": "pending",
@@ -509,7 +556,7 @@ def set_auto_pending(state, decision_id, advice, grace_seconds):
         state._event(
             "decision.auto_pending",
             get_decision(state, decision_id)["work_id"] or "factory",
-            {"id": decision_id, "category": advice.category, "answer": answer},
+            {"id": decision_id, "category": category, "answer": answer},
         )
     decision = get_decision(state, decision_id)
     enqueue_issue_comment(state, decision, "auto")
