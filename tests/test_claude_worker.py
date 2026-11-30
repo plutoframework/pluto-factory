@@ -407,3 +407,16 @@ def test_argument_too_long_is_permanent_config_error(tmp_path):
     assert not failure["uncertain"]
     recovery = plan_recovery(Failure(**failure), 0, 3, 1)
     assert recovery.action == "defer"
+
+
+def test_parent_claude_session_markers_are_stripped(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_CHILD_SESSION", "1")
+    monkeypatch.setenv("CLAUDE_CODE_MESSAGING_SOCKET", "/tmp/x.sock")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "keep")
+    _, _, call = launch(tmp_path)
+    prefix = call[: call.index("claude")]
+    assert "-uCLAUDE_CODE_CHILD_SESSION" in prefix
+    assert "-uCLAUDE_CODE_MESSAGING_SOCKET" in prefix
+    assert "-uCLAUDECODE" in prefix
+    assert "-uCLAUDE_CODE_OAUTH_TOKEN" not in prefix
