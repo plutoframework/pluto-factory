@@ -104,3 +104,14 @@ def test_untrusted_capped_accept_never_applies_itself(tmp_path):
     poll(engine)
     assert states(engine) == ["open"]
     assert not gh.labels
+
+
+def test_declined_autopilot_records_why(tmp_path):
+    engine, _ = advised(tmp_path, advice(category="credentials_spend"))
+    (event,) = [
+        e
+        for e in engine.state.inspect()["events"]
+        if e["kind"] == "decision.auto_declined"
+    ]
+    assert "always asks" in event["data"]["reason"]
+    assert event["data"]["category"] == "credentials_spend"

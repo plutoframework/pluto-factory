@@ -1152,7 +1152,17 @@ class Engine:
                         "changes": list(self.advisor.last_sanitized),
                     },
                 )
-            ok, _why = self._auto_ok(decision, advice, source, packet)
+            ok, why = self._auto_ok(decision, advice, source, packet)
+            if not ok and self.config.autonomy.mode != "ask_all":
+                self.state.event(
+                    "decision.auto_declined",
+                    decision["work_id"] or "factory",
+                    {
+                        "id": decision["id"],
+                        "reason": why,
+                        "category": getattr(advice, "category", ""),
+                    },
+                )
             if apply_advice(
                 self.state,
                 decision["id"],
