@@ -159,13 +159,19 @@ class AutonomyPolicy(Contract):
 
     ``auto_obvious`` lets a high-confidence, reversible recommendation in an
     allowlisted category apply itself after ``grace_seconds`` (the owner can
-    override); ``ask_all`` always asks. ``max_config`` bounds the numeric
-    config keys an automatic config change may touch.
+    override); ``ask_all`` always asks. ``autopilot`` applies the single
+    recommended option of every decision (triage and fallback included)
+    except ``always_ask`` categories, until ``autopilot_limit`` consecutive
+    automatic answers on one item or issue hand it back to the owner.
+    ``max_config`` bounds the numeric config keys an automatic config change
+    may touch.
     """
 
-    mode: Literal["auto_obvious", "ask_all"] = "auto_obvious"
+    mode: Literal["auto_obvious", "ask_all", "autopilot"] = "auto_obvious"
     grace_seconds: int = Field(default=600, ge=0, le=86400)
     max_config: dict[str, float] = Field(default_factory=dict)
+    always_ask: list[str] = Field(default_factory=lambda: ["credentials_spend"])
+    autopilot_limit: int = Field(default=3, ge=1, le=20)
 
 
 class TriagePolicy(Contract):

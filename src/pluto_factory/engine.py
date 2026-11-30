@@ -33,6 +33,7 @@ from .attention import (
     apply_config_change,
     apply_due_autos,
     approved,
+    auto_streak,
     auto_verdict,
     chosen_option,
     enqueue_issue_comment,
@@ -1120,11 +1121,7 @@ class Engine:
                         "changes": list(self.advisor.last_sanitized),
                     },
                 )
-            ok, _why = (
-                auto_verdict(self.config.autonomy, advice, packet=packet)
-                if source == "model"
-                else (False, "fallback advice")
-            )
+            ok, _why = self._auto_ok(decision, advice, source, packet)
             if apply_advice(
                 self.state,
                 decision["id"],
@@ -1146,6 +1143,22 @@ class Engine:
                     continue
                 self._auto_upstream(get_decision(self.state, decision["id"]))
         return done
+
+    def _auto_ok(self, decision, advice, source, packet):
+        policy = self.config.autonomy
+        autopilot = policy.mode == "autopilot"
+        if source != "model" and not (autopilot and decision["work_id"]):
+            return False, "fallback advice"
+        if (
+            autopilot
+            and decision["work_id"]
+            and (
+                auto_streak(self.state, work_id=decision["work_id"])
+                >= policy.autopilot_limit
+            )
+        ):
+            return False, "autopilot limit reached"
+        return auto_verdict(policy, advice, packet=packet)
 
     def _local_repository(self, library):
         """The repository of THIS factory a framework library maps to."""
