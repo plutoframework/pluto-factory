@@ -14,6 +14,11 @@ from .config import atomic_json
 from .models import WRITER_ROLES, FactoryConfig, WorkerReport
 from .trace import worker_event
 
+CLAUDE_FOREGROUND_MCP = (
+    "CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND=1",
+    "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0",
+)
+
 
 class HarnessError(RuntimeError):
     def __init__(
@@ -922,6 +927,12 @@ class ClaudeHarness(PiHarness):
             "env",
             f"PLUTO_FACTORY_ASSIGNMENT={assignment_path}",
             f"PATH={os.environ.get('PATH', os.defpath)}",
+            # Claude Code moves MCP calls running past ~120s into a
+            # background task. A worker then polls files in a foreground
+            # shell loop and never sees the completion notification, so a
+            # multi-minute factory_check stalls the run until the phase
+            # deadline. Keep MCP calls in the foreground.
+            *CLAUDE_FOREGROUND_MCP,
             *sandbox.environment_args(self.config.get("sandbox", {})),
             *[
                 f"{key}={os.environ[key]}"

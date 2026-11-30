@@ -58,6 +58,10 @@ def test_claude_launch_command(tmp_path):
     assert native[native.index("--permission-mode") + 1] == "dontAsk"
     assert native[native.index("--setting-sources") + 1] == "user"
     assert "--strict-mcp-config" in native
+    # Long factory_check calls must not be moved to a background task.
+    prefix = call[: call.index("claude")]
+    assert "CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND=1" in prefix
+    assert "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0" in prefix
     tools = native[native.index("--tools") + 1].split(",")
     assert {"Bash", "Edit", "Write"} <= set(tools)
     allowed = native[native.index("--allowedTools") + 1].split(",")
