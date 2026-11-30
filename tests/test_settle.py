@@ -127,3 +127,14 @@ def test_settle_completes_an_item_with_untracked_pull_requests(tmp_path):
     engine.pause(work["id"])
     assert engine.settle(work["id"], "merged by hand")["changed"]
     assert settled(engine, work["id"])
+
+
+def test_advisor_flagged_completes_on_a_real_option_does_not_settle(tmp_path):
+    engine, _ = build(tmp_path)
+    work, decision = parked(
+        engine,
+        [{"label": "Grant one scoped revision", "completes": True}],
+    )
+    answer_decision(engine.state, decision["id"], "Grant one scoped revision")
+    engine.process_decisions()
+    assert not settled(engine, work["id"])

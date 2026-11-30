@@ -966,3 +966,30 @@ def test_serial_factory_starts_no_extra_threads(tmp_path):
         assert [w["phase"] for w in snapshot["work"]] == ["completed"] * 2
     finally:
         close(engine)
+
+
+def test_blocked_mid_pipeline_item_does_not_starve_its_dependency(tmp_path):
+    home, ids = build(
+        tmp_path,
+        ["core"],
+        items=["core", "core"],
+        **parallel(avoid_overlap="none", repositories={"core": 1}),
+    )
+    engine = Engine(home)
+    try:
+        waiter, dependency = ids
+        with engine.state.db:
+            engine.state.db.execute(
+                "UPDATE work SET phase='implementing' WHERE id=?", (waiter,)
+            )
+        engine.state.add_dependency(waiter, dependency)
+        engine.tick()
+        engine.drain()
+        after = phases(engine, ids)
+        assert after[waiter] == "implementing"
+        assert after[dependency] == "implementing"  # not starved
+        assert engine.active_runs() == [
+            w for w in engine.active_runs() if w["id"] != waiter
+        ]
+    finally:
+        close(engine)

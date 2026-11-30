@@ -213,6 +213,9 @@ def bound_evidence(items):
     return bounded
 
 
+SATISFIED_LABEL = "Mark as already satisfied"
+
+
 class Engine:
     def __init__(self, home: Path, *, harness=None, coordinator=None):
         self.home = Path(home).resolve()
@@ -354,7 +357,9 @@ class Engine:
             for work in ready:
                 if work["current_run"]:
                     continue
-                verdict = self.scheduler.admit(work, work_items, running)
+                verdict = self.scheduler.admit(
+                    work, self._slot_holders(work_items, running), running
+                )
                 if not verdict.admitted:
                     self._note_skip(work, verdict.reason)
                     continue
@@ -365,6 +370,24 @@ class Engine:
                 self._submit(work)
                 submitted += 1
         return bool(submitted or finished)
+
+    def _slot_holders(self, work_items, running):
+        """Items that may occupy a slot: blocked waiters do not.
+
+        A mid-pipeline item waiting on a dependency or an upstream issue
+        has no run; counting it would let it starve the very work it waits
+        on (or, in an app factory, everything else).
+        """
+
+        def waiting(work):
+            if work["current_run"] or work["id"] in running:
+                return False
+            try:
+                return not self.state.dependency_status(work["id"])["ready"]
+            except ValueError:
+                return False
+
+        return [w for w in work_items if not waiting(w)]
 
     def _note_skip(self, work, reason):
         """Record why a ready item waits, once per distinct reason."""
@@ -444,9 +467,9 @@ class Engine:
 
     def active_runs(self):
         """Work items currently holding a worker slot."""
+        running = {wid: phase for wid, (_, phase) in self._running.items()}
         return self.scheduler.active(
-            self.state.list_work(),
-            {wid: phase for wid, (_, phase) in self._running.items()},
+            self._slot_holders(self.state.list_work(), running), running
         )
 
     def run(self, once=False, max_seconds=None, watch=None):
@@ -967,8 +990,16 @@ class Engine:
             )
             mark_applied(self.state, decision["id"], detail)
             return
+        # Advisor rewrites can mark any option "completes"; outside a
+        # no-changes block only the factory's own satisfied option may end an
+        # item, or a "grant a revision" answer would silently drop the work.
         if (option or {}).get("completes") and (
-            proposal.get("no_changes") or (by_owner and decision["work_id"])
+            proposal.get("no_changes")
+            or (
+                by_owner
+                and decision["work_id"]
+                and option.get("label") == SATISFIED_LABEL
+            )
         ):
             work = self.state.get_work(decision["work_id"])
             if not self._complete_satisfied(
@@ -1032,7 +1063,7 @@ class Engine:
         """
         advice = fallback_advice(reason)
         satisfied = {
-            "label": "Mark as already satisfied",
+            "label": SATISFIED_LABEL,
             "effect": "Complete the item: the change already landed.",
             "tradeoff": "Skips publishing; check main has the change.",
             "completes": True,
