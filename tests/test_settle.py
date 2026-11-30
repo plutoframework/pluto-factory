@@ -138,3 +138,22 @@ def test_advisor_flagged_completes_on_a_real_option_does_not_settle(tmp_path):
     answer_decision(engine.state, decision["id"], "Grant one scoped revision")
     engine.process_decisions()
     assert not settled(engine, work["id"])
+
+
+def test_answer_on_exhausted_budget_grants_a_real_revision(tmp_path):
+    engine, _ = build(tmp_path, max_revisions=1)
+    work = item(engine)
+    with engine.state.db:
+        engine.state.db.execute(
+            "UPDATE work SET phase='reviewing',revisions=1 WHERE id=?",
+            (work["id"],),
+        )
+    engine._revise(engine.state.get_work(work["id"]), "script broken")
+    (decision,) = list_decisions(engine.state, {"open"})
+    answer_decision(engine.state, decision["id"], "Retry as planned")
+    engine.process_decisions()
+    after = engine.state.get_work(work["id"])
+    assert after["phase"] == "implementing"  # not re-reviewing
+    assert after["control"] == "ready"
+    assert "script broken" in after["data"]["revision_reason"]
+    assert "Retry as planned" in after["data"]["revision_reason"]

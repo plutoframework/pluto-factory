@@ -1032,7 +1032,11 @@ class Engine:
         if decision["work_id"]:
             work = self.state.get_work(decision["work_id"])
             self.state.add_guidance(decision["work_id"], text, "owner")
-            if work["control"] in {"deferred", "quarantined", "backoff"}:
+            if self._budget_exhausted(work):
+                # Resuming in place would re-review the unchanged candidate
+                # and ask again; the answer is one more revision.
+                self._grant_revision(work, text)
+            elif work["control"] in {"deferred", "quarantined", "backoff"}:
                 self.state.resume(decision["work_id"])
         enqueue_issue_comment(self.state, decision, "answered")
         if proposal.get("external"):
@@ -2550,6 +2554,33 @@ class Engine:
             revisions=work["revisions"] + 1,
             data=data,
             event="work.revision_requested",
+        )
+
+    def _budget_exhausted(self, work):
+        return (
+            work["control"] == "deferred"
+            and work["phase"] != "implementing"
+            and self._deferral_reason(work).startswith(
+                "Revision budget exhausted"
+            )
+        )
+
+    def _grant_revision(self, work, guidance):
+        """One revision past the budget, granted by an answered decision."""
+        data = work["data"]
+        data["revision_reason"] = (
+            f"{self._deferral_reason(work)}\n\nDecision: {guidance}"
+        )
+        data.pop("conflict_revision", None)
+        data.pop("checks_candidate", None)
+        data.pop("qa_candidate", None)
+        self.state.update_work(
+            work["id"],
+            phase="implementing",
+            control="ready",
+            current_run=None,
+            data=data,
+            event="work.revision_granted",
         )
 
     def _complete_satisfied(self, work, reason, owner=False):
