@@ -14,6 +14,29 @@ from .config import atomic_json
 from .models import WRITER_ROLES, FactoryConfig, WorkerReport
 from .trace import worker_event
 
+
+def inherited_claude_session_env() -> list[str]:
+    """Parent Claude Code session variables present in this process."""
+    return sorted(
+        key
+        for key in os.environ
+        if key == "CLAUDECODE"
+        or key == "CLAUDE_PID"
+        or (key.startswith("CLAUDE_CODE_") and key not in KEEP_CLAUDE_ENV)
+    )
+
+
+# Account and configuration selection a worker must keep.
+KEEP_CLAUDE_ENV = frozenset(
+    {
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_API_KEY_HELPER_TTL_MS",
+    }
+)
+
+
 CLAUDE_FOREGROUND_MCP = (
     "CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND=1",
     "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0",
@@ -416,6 +439,11 @@ class PiHarness:
             tools = "read,bash,edit,write,grep,find,ls,factory_report"
         return [
             "env",
+            # A coordinator started from inside a Claude Code session would
+            # pass that session's markers on: workers then count as child
+            # sessions, save no transcript (so usage limits read as generic
+            # harness errors) and point at the parent's messaging socket.
+            *(f"-u{key}" for key in inherited_claude_session_env()),
             f"PLUTO_FACTORY_ASSIGNMENT={assignment_path}",
             f"PATH={os.environ.get('PATH', os.defpath)}",
             *sandbox.environment_args(self.config.get("sandbox", {})),
@@ -925,6 +953,7 @@ class ClaudeHarness(PiHarness):
         # directly precede the positional prompt.
         return [
             "env",
+            *(f"-u{key}" for key in inherited_claude_session_env()),
             f"PLUTO_FACTORY_ASSIGNMENT={assignment_path}",
             f"PATH={os.environ.get('PATH', os.defpath)}",
             # Claude Code moves MCP calls running past ~120s into a
