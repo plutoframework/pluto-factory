@@ -115,3 +115,23 @@ def test_declined_autopilot_records_why(tmp_path):
     ]
     assert "always asks" in event["data"]["reason"]
     assert event["data"]["category"] == "credentials_spend"
+
+
+def test_resume_after_fix_applies_when_nothing_is_pending(tmp_path):
+    engine, _ = advised(tmp_path, advice(category="resume_after_fix"))
+    assert states(engine) == ["auto_pending"]
+
+
+def test_resume_after_fix_waits_for_an_open_upstream_issue(tmp_path):
+    engine, _ = build(tmp_path, autonomy=PILOT)
+    work = make_work_with_issue(engine)
+    with engine.state.db:
+        engine.state.db.execute(
+            "UPDATE work SET payload=json_set(payload,'$.depends_on_sources',"
+            "json(?)) WHERE id=?",
+            ('["github:o/r:9"]', work["id"]),
+        )
+    engine.advisor.runner = lambda p, q: advice(category="resume_after_fix")
+    engine._defer(engine.state.get_work(work["id"]), "blocked")
+    engine.advise_pending()
+    assert states(engine) == ["open"]
