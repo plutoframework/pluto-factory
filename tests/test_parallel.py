@@ -999,7 +999,9 @@ def _set_checks(state, work_id, conclusion, status="COMPLETED"):
     work = state.get_work(work_id)
     pr = {
         **work["data"]["pull_requests"][0],
-        "checks": [{"name": "check", "status": status, "conclusion": conclusion}],
+        "checks": [
+            {"name": "check", "status": status, "conclusion": conclusion}
+        ],
     }
     with state.db:
         state.db.execute(
