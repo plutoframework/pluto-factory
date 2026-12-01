@@ -115,3 +115,36 @@ def test_other_items_never_auto_complete(tmp_path):
     engine._failure(work["id"], NO_CHANGES)
     assert engine.state.get_work(work["id"])["phase"] != "completed"
     assert list_decisions(engine.state, {"open"})
+
+
+class IssueStateGh(Gh):
+    def __call__(self, argv, **kwargs):
+        if argv[:3] == ["gh", "issue", "view"]:
+            self.calls.append(list(argv))
+            return subprocess.CompletedProcess(
+                argv, 0, json.dumps({"state": "OPEN"}), ""
+            )
+        return super().__call__(argv, **kwargs)
+
+
+def test_satisfied_github_item_closes_its_source_issue(tmp_path):
+    engine, _ = build(tmp_path)
+    gh = IssueStateGh()
+    engine.tracker.adapter.runner = gh
+    work = make_work_with_issue(engine)
+    assert engine._complete_satisfied(
+        engine.state.get_work(work["id"]), "Delivered by #36"
+    )
+    closes = [c for c in gh.calls if c[:3] == ["gh", "issue", "close"]]
+    assert closes and closes[0][3] == "12" and "completed" in closes[0]
+    kinds = [e["kind"] for e in engine.state.inspect()["events"]]
+    assert "work.source_closed" in kinds
+
+
+def test_owner_settle_leaves_the_source_issue_open(tmp_path):
+    engine, _ = build(tmp_path)
+    gh = IssueStateGh()
+    engine.tracker.adapter.runner = gh
+    work = make_work_with_issue(engine)
+    engine.settle(work["id"], "I will handle it")
+    assert not [c for c in gh.calls if c[:3] == ["gh", "issue", "close"]]

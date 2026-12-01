@@ -2621,7 +2621,26 @@ class Engine:
         self.state.event(
             "work.already_satisfied", work["id"], {"reason": reason}
         )
+        if not owner:
+            self._close_satisfied_source(work, reason)
         return True
+
+    def _close_satisfied_source(self, work, reason):
+        adapter = getattr(self.tracker, "adapter", None)
+        close = getattr(adapter, "close_satisfied_source", None)
+        if close is None:
+            return
+        try:
+            result = close(work, reason)
+        except GitHubFailure as error:
+            self.state.event(
+                "work.source_close_failed",
+                work["id"],
+                {"code": error.code, "summary": str(error)[:300]},
+            )
+            return
+        if result.get("state") == "closed":
+            self.state.event("work.source_closed", work["id"], result)
 
     def _defer(self, work, reason, no_changes=False):
         self.state.update_work(
