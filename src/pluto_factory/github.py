@@ -275,6 +275,7 @@ class GitHubAdapter:
                 "\n\nFactory triage: this issue has no explicit acceptance checklist. "
                 "Establish observable scope from the request before implementation."
             )
+        dependencies = self._without_merged_pulls(dependencies)
         url = f"https://github.com/{slug}/issues/{number}"
         return Submission(
             title=title,
@@ -285,6 +286,30 @@ class GitHubAdapter:
             delivery_key=str(number),
             depends_on_sources=dependencies,
         )
+
+    def _without_merged_pulls(self, dependencies):
+        """Drop references that are already-merged pull requests.
+
+        A merged PR's change is on its base branch already, and a PR never
+        closes "as completed", so as a dependency it would block forever.
+        """
+        kept = []
+        for key in dependencies:
+            parts = key.split(":")
+            if len(parts) == 3 and parts[0] == "github" and parts[2].isdigit():
+                try:
+                    item = self._json(
+                        ["gh", "api", f"repos/{parts[1]}/issues/{parts[2]}"]
+                    )
+                except GitHubFailure:
+                    item = {}
+                pull = (
+                    item.get("pull_request") if isinstance(item, dict) else None
+                )
+                if isinstance(pull, dict) and pull.get("merged_at"):
+                    continue
+            kept.append(key)
+        return kept
 
     def _triaged_submission(self, name, slug, number):
         """Work built from the triage-authored spec only, never the body."""
@@ -312,6 +337,7 @@ class GitHubAdapter:
             raise GitHubFailure(
                 "issue.invalid", "Issue cannot depend on itself"
             )
+        dependencies = self._without_merged_pulls(dependencies)
         url = f"https://github.com/{slug}/issues/{number}"
         return Submission(
             title=spec["title"],
