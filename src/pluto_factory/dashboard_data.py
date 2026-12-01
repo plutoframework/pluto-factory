@@ -173,8 +173,19 @@ def _read(database, selected=None):
                     "data": _object(row["data"]),
                     "created": row["created"],
                 }
+        try:
+            satisfied = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT key FROM external_issues "
+                    "WHERE state IN ('completed','waived','candidate')"
+                )
+            }
+        except sqlite3.OperationalError:
+            satisfied = set()
         result = {
             "work": work,
+            "satisfied_sources": satisfied,
             "paused": bool(paused and paused[0] == "true"),
             "attention": attention,
             "roles": {
@@ -405,7 +416,13 @@ def _summary(item, snapshot, coordinator_running=False):
     for target in edges.get(item["id"], []):
         predecessor = indexed.get(target)
         state = "missing"
-        if predecessor:
+        if target.startswith("source:") and target.removeprefix(
+            "source:"
+        ) in snapshot.get("satisfied_sources", ()):
+            # An upstream issue closed as completed (or waived) no longer
+            # holds the item; only open ones are worth showing as waits.
+            state = "completed"
+        elif predecessor:
             state = (
                 "completed"
                 if predecessor["phase"] == "completed"
