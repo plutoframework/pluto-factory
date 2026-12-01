@@ -182,3 +182,49 @@ def test_engine_waits_out_limit_without_deferring_or_spending_budget(tmp_path):
         assert engine.tick() is True
     finally:
         engine.state.close()
+
+
+def test_limit_shown_only_on_the_worker_screen_is_detected(tmp_path):
+
+    from test_engine import ObservedHarness
+
+    from pluto_factory.demo import prepare_demo
+    from pluto_factory.engine import Engine
+
+    home, _ = prepare_demo(tmp_path / "screen")
+    harness = ObservedHarness()
+    harness.screen_text = lambda session: f"⎿ {MESSAGE}"
+    engine = Engine(home, harness=harness)
+    try:
+        run = {
+            "session": {"address": "t1"},
+            "assignment": {"started_path": "x"},
+        }
+        assert engine._worker_limit(run) is None  # no transcript saved
+        failure = engine._screen_limit(run)
+        assert failure is not None and failure.code == "provider.rate_limited"
+        harness.screen_text = lambda session: "ordinary output"
+        assert engine._screen_limit(run) is None
+    finally:
+        engine.state.close()
+
+
+def test_harness_screen_text_reads_the_terminal():
+    import json
+    import subprocess
+
+    from pluto_factory.harness import PiHarness
+
+    harness = PiHarness.__new__(PiHarness)
+    calls = []
+
+    def runner(argv, **_):
+        calls.append(argv)
+        return subprocess.CompletedProcess(
+            argv, 0, json.dumps({"complete": True, "text": "hello"}), ""
+        )
+
+    harness.runner = runner
+    assert harness.screen_text({"address": "t9"}) == "hello"
+    assert calls[0] == ["hc", "read", "--json", "t9"]
+    assert harness.screen_text({}) == ""
