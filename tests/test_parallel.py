@@ -993,3 +993,44 @@ def test_blocked_mid_pipeline_item_does_not_starve_its_dependency(tmp_path):
         ]
     finally:
         close(engine)
+
+
+def _set_checks(state, work_id, conclusion, status="COMPLETED"):
+    work = state.get_work(work_id)
+    pr = {
+        **work["data"]["pull_requests"][0],
+        "checks": [
+            {"name": "check", "status": status, "conclusion": conclusion}
+        ],
+    }
+    with state.db:
+        state.db.execute(
+            "UPDATE work SET data=? WHERE id=?",
+            (json.dumps({**work["data"], "pull_requests": [pr]}), work_id),
+        )
+
+
+def test_ready_pr_passes_an_older_one_still_running_ci(tmp_path):
+    state, config, (first, second) = queue_setup(
+        tmp_path, concurrency=ConcurrencyPolicy(max_workers=3)
+    )
+    _set_checks(state, first, "", status="IN_PROGRESS")
+    _set_checks(state, second, "SUCCESS")
+    flow = GitHubFlow(state, config)
+    flow.requested = []
+    advance(flow, state, second)
+    assert flow.requested == [second]  # not held behind first's CI
+    state.close()
+
+
+def test_ready_prs_still_merge_oldest_first(tmp_path):
+    state, config, (first, second) = queue_setup(
+        tmp_path, concurrency=ConcurrencyPolicy(max_workers=3)
+    )
+    _set_checks(state, first, "SUCCESS")
+    _set_checks(state, second, "SUCCESS")
+    flow = GitHubFlow(state, config)
+    flow.requested = []
+    advance(flow, state, second)
+    assert flow.requested == []
+    state.close()

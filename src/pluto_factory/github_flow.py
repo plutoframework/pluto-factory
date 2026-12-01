@@ -9,6 +9,22 @@ from .github import GitHubAdapter, GitHubFailure
 from .models import Decision, Submission
 from .state import StateConflict
 
+PASSING = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+
+
+def mergeable(pr):
+    """Every check finished green and GitHub reports a clean merge."""
+    checks = pr.get("checks") or []
+    return (
+        pr.get("merge_state") in {"CLEAN", "HAS_HOOKS", "UNSTABLE"}
+        and bool(checks)
+        and all(
+            (c.get("status") or "").upper() == "COMPLETED"
+            and (c.get("conclusion") or "").upper() in PASSING
+            for c in checks
+        )
+    )
+
 
 class ConfigurationDrift(ValueError):
     """Merged candidates are intact; only the configuration digest moved."""
@@ -192,6 +208,11 @@ class GitHubFlow:
             if pr.get("state", "open") == "open"
         }
         heads = {}
+        mine_ready = {
+            pr.get("slug")
+            for pr in work["data"].get("pull_requests", [])
+            if mergeable(pr)
+        }
         for slug in slugs:
             for other in self.state.list_work():
                 if other["phase"] != "awaiting_merge" or other["control"] in {
@@ -200,12 +221,24 @@ class GitHubFlow:
                     "quarantined",
                 }:
                     continue
-                if any(
-                    pr.get("slug") == slug and pr.get("state", "open") == "open"
+                theirs = [
+                    pr
                     for pr in other["data"].get("pull_requests", [])
+                    if pr.get("slug") == slug
+                    and pr.get("state", "open") == "open"
+                ]
+                if not theirs:
+                    continue
+                if (
+                    other["id"] != work["id"]
+                    and slug in mine_ready
+                    and not all(mergeable(pr) for pr in theirs)
                 ):
-                    heads[slug] = other["id"] == work["id"]
-                    break
+                    # An older PR still running CI must not hold back one
+                    # that is ready now; it resyncs when its turn comes.
+                    continue
+                heads[slug] = other["id"] == work["id"]
+                break
             else:
                 heads[slug] = True
         return heads
