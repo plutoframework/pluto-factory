@@ -1203,7 +1203,20 @@ class Engine:
             )
         ):
             return False, "autopilot limit reached"
+        if (
+            getattr(advice, "category", "") == "resume_after_fix"
+            and decision["work_id"]
+        ):
+            packet = {**packet, "fix_verified": self._nothing_pending(decision)}
         return auto_verdict(policy, advice, packet=packet)
+
+    def _nothing_pending(self, decision):
+        """Resuming is safe: no work item or upstream issue still pending."""
+        try:
+            status = self.state.dependency_status(decision["work_id"])
+        except ValueError:
+            return False
+        return bool(status["ready"])
 
     def _local_repository(self, library):
         """The repository of THIS factory a framework library maps to."""
