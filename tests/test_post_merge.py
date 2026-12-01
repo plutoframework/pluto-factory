@@ -700,3 +700,21 @@ def test_candidate_mismatch_is_still_refused_despite_config_drift(merged):
     assert not calls and not closed
     kinds = [event["kind"] for event in engine.state.inspect()["events"]]
     assert "completion.reconciliation_required" in kinds
+
+
+def test_answering_failed_merged_ci_starts_a_corrective_increment(merged):
+    from pluto_factory.attention import answer_decision, list_decisions
+
+    engine, work, remote, closed = merged
+    remote.pr["checks"][0]["conclusion"] = "FAILURE"
+    current = advance(engine, work)
+    assert current["control"] == "deferred"
+    increment = current["data"].get("increment", 0)
+    (decision,) = list_decisions(engine.state, {"open"})
+    answer_decision(engine.state, decision["id"], "Retry as planned")
+    engine.process_decisions()
+    after = engine.state.get_work(work["id"])
+    assert after["phase"] == "queued" and after["control"] == "ready"
+    assert after["data"]["increment"] == increment + 1
+    assert "CI fails on the merged commit" in after["data"]["revision_reason"]
+    assert not closed
