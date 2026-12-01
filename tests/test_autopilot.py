@@ -10,7 +10,10 @@ from pluto_factory.attention import apply_due_autos, list_decisions
 from pluto_factory.models import AutonomyPolicy
 
 PILOT = AutonomyPolicy(mode="autopilot", grace_seconds=0)
-LATER = time.time() + 10
+
+
+def later():
+    return time.time() + 10
 
 
 def advised(tmp_path, reply, autonomy=PILOT):
@@ -29,7 +32,7 @@ def states(engine):
 def test_owner_category_low_confidence_advice_applies_itself(tmp_path):
     engine, work = advised(tmp_path, advice(category="acceptance_scope"))
     assert states(engine) == ["auto_pending"]
-    apply_due_autos(engine.state, LATER)
+    apply_due_autos(engine.state, later())
     engine.process_decisions()
     assert states(engine) == ["applied"]
     assert engine.state.get_work(work["id"])["control"] == "ready"
@@ -61,7 +64,7 @@ def test_limit_hands_a_looping_item_back_to_the_owner(tmp_path):
         AutonomyPolicy(mode="autopilot", grace_seconds=0, autopilot_limit=2),
     )
     for _ in range(2):
-        apply_due_autos(engine.state, LATER)
+        apply_due_autos(engine.state, later())
         engine.process_decisions()
         engine._defer(engine.state.get_work(work["id"]), "blocked again")
         engine.advise_pending()
@@ -77,7 +80,7 @@ def test_trusted_triage_question_applies_itself(tmp_path):
     poll(engine)
     (decision,) = list_decisions(engine.state)
     assert decision["state"] == "auto_pending"
-    apply_due_autos(engine.state, LATER)
+    apply_due_autos(engine.state, later())
     engine.process_decisions()
     poll(engine)
     assert "Narrow scope" in seen[1][1]["human_guidance"]

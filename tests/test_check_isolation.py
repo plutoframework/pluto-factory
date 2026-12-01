@@ -94,7 +94,11 @@ def test_validate_waits_for_slot_and_reports(tmp_path):
     assert rows[0]["passed"] and events == ["waiting", "r2"]
 
 
-def test_per_run_env_applied_and_serial_default_unchanged(tmp_path):
+def test_per_run_env_applied_and_serial_default_unchanged(
+    tmp_path, monkeypatch
+):
+    # An outer factory check run exports this; the serial default must see none.
+    monkeypatch.delenv("GOLANGCI_LINT_CACHE", raising=False)
     probe = (
         "import os,sys;"
         "print(os.environ.get('GOLANGCI_LINT_CACHE','-'),"
