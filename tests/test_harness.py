@@ -663,3 +663,35 @@ await events.message_end({ message: { role: "user", content: [] } });
     assert "truncated" in tool["output"]
     assert message["text"] == "Done" and message["usage"]["output"] == 4
     assert raw.stat().st_mode & 0o777 == 0o600
+
+
+def test_settled_status_with_report_ends_run_despite_background_shell(
+    tmp_path,
+):
+    # A worker that leaves a background shell keeps the terminal "working"
+    # after its Stop hook records the report; the run must still settle.
+    item = assignment(tmp_path)
+    item["status_path"] = str(tmp_path / "status.json")
+    core = FakeCore(
+        wait={"ended": False, "reason": "timeout", "status": "working"}
+    )
+    harness = PiHarness(config(tmp_path), core)
+    session = harness.launch(item)
+    identity = {"assignment_id": item["id"], "generation": item["generation"]}
+    atomic_json(
+        Path(item["status_path"]),
+        {**identity, "state": "settled", "has_report": True},
+    )
+    assert harness.observe(session, item) == {"state": "working"}
+    atomic_json(Path(item["report_path"]), {**identity, "report": {}})
+    assert harness.observe(session, item) == {"state": "settled"}
+    atomic_json(
+        Path(item["status_path"]),
+        {
+            **identity,
+            "generation": item["generation"] + 1,
+            "state": "settled",
+            "has_report": True,
+        },
+    )
+    assert harness.observe(session, item) == {"state": "working"}
