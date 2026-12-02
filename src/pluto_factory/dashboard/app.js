@@ -298,7 +298,10 @@
       if (factory.paused) label += "; factory paused";
       status.replaceChildren(node("span", `status-dot`), node("strong", "", label));
       if ((factory.max_workers || 1) > 1) {
-        status.append(node("span", "workers-count", `Workers ${factory.active_workers || 0} / ${factory.max_workers}`));
+        const busy = factory.active_workers || 0;
+        status.append(node("span", "workers-count", busy > factory.max_workers
+          ? `${busy} running · new starts paused at ${factory.max_workers}`
+          : `${busy} of ${factory.max_workers} workers busy`));
       }
       if (watcher?.enabled) status.append(node("span", "", `Issue intake ${human(watcher.state || "enabled").toLowerCase()}`));
       if (factory.last_activity) status.append(timeNode(factory.last_activity));
@@ -338,31 +341,45 @@
         node("span", "", "Available factories remain visible."), details);
     }
   }
-  function renderLanes() {
-    const factory = selectedFactory();
-    const lanes = $("#orbit-lanes");
-    const parallel = (factory?.max_workers || 1) > 1;
-    const active = parallel ? (factory.work || []).filter(item => item.active_role && item.phase !== "completed") : [];
-    lanes.hidden = !parallel;
-    $("#pipeline-heading").textContent = parallel
-      ? `Work in orbit · ${factory.active_workers || active.length} / ${factory.max_workers} workers` : "Work in orbit";
-    lanes.replaceChildren(...(active.length ? active : [null]).map(item => {
-      const row = node("li", "orbit-lane");
-      if (!item) return append(row, node("span", "muted", "No worker is running"));
-      const button = node("button", "orbit-lane-button" + (item.id === state.workId ? " selected" : ""));
-      button.type = "button";
-      button.addEventListener("click", () => selectWork(item.id));
-      return append(row, append(button,
-        node("span", "orbit-lane-title", item.title || "Untitled work"),
-        node("span", "orbit-lane-stage", phaseNames[item.phase] || human(item.phase)),
-        node("span", "orbit-lane-role", roleName(item.active_role))));
-    }));
+  const CHIP_LIMIT = 4;
+  function inFlight(factory) {
+    return (factory?.work || []).filter(item =>
+      item.phase !== "completed" && (item.active_role || item.phase !== "queued"));
+  }
+  function stageChips(items, position) {
+    const here = items.filter(item => (phaseStages[item.phase] ?? 0) === position);
+    const list = node("ul", "stage-chips");
+    if (!here.length) return list;
+    here.sort((a, b) => Number(b.id === state.workId) - Number(a.id === state.workId)
+      || Number(!!b.active_role) - Number(!!a.active_role));
+    const shown = here.slice(0, CHIP_LIMIT);
+    shown.forEach(item => {
+      const waiting = bucket(item) === "waiting";
+      const chip = node("button", "stage-chip"
+        + (item.id === state.workId ? " selected" : "")
+        + (item.active_role ? " running" : "")
+        + (waiting ? " waiting" : ""));
+      chip.type = "button";
+      chip.title = `${item.title || "Untitled work"} · ${phaseNames[item.phase] || human(item.phase)}`
+        + (item.active_role ? ` · ${roleName(item.active_role)}` : waiting ? " · waiting" : "");
+      chip.addEventListener("click", () => selectWork(item.id));
+      append(list, append(node("li", ""), append(chip, node("span", "stage-chip-label", item.title || "Untitled work"))));
+    });
+    if (here.length > shown.length) {
+      append(list, append(node("li", ""), node("span", "stage-chip-more", `+${here.length - shown.length} more`)));
+    }
+    return list;
   }
   function renderPipeline() {
-    renderLanes();
+    const factory = selectedFactory();
     const work = selectedWork();
+    const items = inFlight(factory);
+    const running = items.filter(item => item.active_role).length;
     const index = work ? (phaseStages[work.phase] ?? 0) : -1;
+    $("#pipeline-heading").textContent = items.length
+      ? `In flight · ${items.length} item${items.length === 1 ? "" : "s"} · ${running} running` : "Work in orbit";
     $("#pipeline-caption").textContent = work?.title || "Select a work item to trace its progress";
+    $("#orbit-lanes").hidden = true;
     $("#pipeline").replaceChildren(...stages.map((label, position) => {
       const stage = node("li", "pipeline-stage");
       const done = work?.phase === "completed";
@@ -373,8 +390,11 @@
         else if (work && bucket(work) === "waiting") stage.classList.add("waiting");
         stage.setAttribute("aria-current", "step");
       }
+      const count = position === 0 || position === stages.length - 1 ? 0
+        : items.filter(item => (phaseStages[item.phase] ?? 0) === position).length;
       append(stage, node("span", "stage-marker", position < index || (done && position === index) ? "✓" : position + 1),
-        node("span", "", label));
+        node("span", "", count ? `${label} · ${count}` : label),
+        position === 0 || position === stages.length - 1 ? node("ul", "stage-chips") : stageChips(items, position));
       return stage;
     }));
   }
