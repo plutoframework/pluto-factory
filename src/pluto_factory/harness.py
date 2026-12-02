@@ -16,14 +16,41 @@ from .trace import worker_event
 
 
 def inherited_claude_session_env() -> list[str]:
-    """Parent Claude Code session variables present in this process."""
+    """Parent Claude Code session variables a worker must not inherit.
+
+    Workers start inside the terminal server, not this process, so the
+    server's own environment leaks in too: a server first started from a
+    Claude Code session hands every worker that session's markers even
+    when this coordinator is clean. Always unset the known markers, plus
+    any other session variable present here.
+    """
     return sorted(
-        key
-        for key in os.environ
-        if key == "CLAUDECODE"
-        or key == "CLAUDE_PID"
-        or (key.startswith("CLAUDE_CODE_") and key not in KEEP_CLAUDE_ENV)
+        CLAUDE_SESSION_MARKERS
+        | {
+            key
+            for key in os.environ
+            if key == "CLAUDECODE"
+            or key == "CLAUDE_PID"
+            or (key.startswith("CLAUDE_CODE_") and key not in KEEP_CLAUDE_ENV)
+        }
     )
+
+
+# Markers Claude Code sets for sessions it spawns.
+CLAUDE_SESSION_MARKERS = frozenset(
+    {
+        "CLAUDECODE",
+        "CLAUDE_PID",
+        "CLAUDE_CODE_CHILD_SESSION",
+        "CLAUDE_CODE_CHILD_NOTES_DIR",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_CODE_EXECPATH",
+        "CLAUDE_CODE_MESSAGING_SOCKET",
+        "CLAUDE_CODE_MESSAGING_TOKEN",
+        "CLAUDE_CODE_SESSION_ATTENDED",
+        "CLAUDE_CODE_SESSION_ID",
+    }
+)
 
 
 # Account and configuration selection a worker must keep.

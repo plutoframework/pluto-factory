@@ -420,3 +420,16 @@ def test_parent_claude_session_markers_are_stripped(tmp_path, monkeypatch):
     assert "-uCLAUDE_CODE_MESSAGING_SOCKET" in prefix
     assert "-uCLAUDECODE" in prefix
     assert "-uCLAUDE_CODE_OAUTH_TOKEN" not in prefix
+
+
+def test_session_markers_stripped_even_when_coordinator_is_clean(
+    tmp_path, monkeypatch
+):
+    # The terminal server may carry markers the coordinator does not.
+    for key in ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_CODE_CHILD_SESSION"):
+        monkeypatch.delenv(key, raising=False)
+    _, _, call = launch(tmp_path)
+    prefix = call[: call.index("claude")]
+    assert "-uCLAUDE_CODE_CHILD_SESSION" in prefix
+    assert "-uCLAUDECODE" in prefix
+    assert "-uCLAUDE_PID" in prefix
