@@ -405,3 +405,15 @@ h3 { font-size: 16px; font-weight: 500; letter-spacing: -.035em; }
 .orbit-lane-button.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .orbit-lane-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .orbit-lane-stage, .orbit-lane-role { color: var(--muted); font-size: 12px; }
+
+/* In-flight board: each active item is a chip under its pipeline stage. */
+.pipeline-stage { align-content: start; }
+.stage-chips { display: grid; gap: 4px; width: 100%; margin: 4px 0 0; padding: 0 6px; list-style: none; justify-items: stretch; }
+.stage-chip { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 4px 8px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface); color: var(--ink, inherit); font: inherit; font-size: 11px; font-weight: 500; text-align: left; cursor: pointer; }
+.stage-chip::before { content: ""; flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--line); }
+.stage-chip.running::before { background: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.stage-chip.waiting::before { background: var(--warning); }
+.stage-chip.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.stage-chip:hover { border-color: var(--accent); }
+.stage-chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stage-chip-more { display: block; color: var(--muted); font-size: 11px; text-align: center; }
