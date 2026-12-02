@@ -8,6 +8,7 @@ from concurrent.futures import FIRST_COMPLETED, wait
 from contextlib import nullcontext
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 
 from pydantic import ValidationError
 
@@ -1036,6 +1037,10 @@ class Engine:
                 # Resuming in place would re-review the unchanged candidate
                 # and ask again; the answer is one more revision.
                 self._grant_revision(work, text)
+            elif self._merged_ci_failed(work):
+                # Resuming in place would re-poll the same failing merged
+                # commit and ask again; the answer is a corrective increment.
+                self._start_corrective(work, text)
             elif work["control"] in {"deferred", "quarantined", "backoff"}:
                 self.state.resume(decision["work_id"])
         enqueue_issue_comment(self.state, decision, "answered")
@@ -2588,6 +2593,30 @@ class Engine:
             and self._deferral_reason(work).startswith(
                 "Revision budget exhausted"
             )
+        )
+
+    def _merged_ci_failed(self, work):
+        return (
+            work["control"] == "deferred"
+            and work["phase"] == "awaiting_merge"
+            and self._deferral_reason(work).startswith(
+                "Merged PR has failing CI"
+            )
+        )
+
+    def _start_corrective(self, work, guidance):
+        """A new increment that fixes CI on the already-merged commit."""
+        accepted = work["data"].get("acceptance_decision") or {}
+        record = SimpleNamespace(model_dump=lambda: copy.deepcopy(accepted))
+        self.github.continue_after_merge(
+            work,
+            record,
+            [
+                (
+                    "CI fails on the merged commit; fix it on the current "
+                    f"default branch. Decision: {guidance}"
+                )
+            ],
         )
 
     def _grant_revision(self, work, guidance):
