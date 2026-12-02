@@ -634,6 +634,18 @@ class PiHarness:
             )
         return identity_matches and value.get("task_started") is True
 
+    def screen_text(self, session: dict) -> str:
+        """The worker terminal's visible text, or "" when unavailable."""
+        address = (session or {}).get("address")
+        if not address:
+            return ""
+        try:
+            value = self._hc(["read", "--json", address])
+        except HarnessError:
+            return ""
+        text = value.get("text")
+        return text if isinstance(text, str) else ""
+
     def observe(self, session: dict, assignment: dict) -> dict:
         try:
             if session.get("core_identity") != self._core_identity():

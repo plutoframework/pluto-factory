@@ -78,7 +78,7 @@ from .pr_tracker import (
     parse_repair_source,
 )
 from .propagation import already_satisfied, propagate
-from .ratelimit import transcript_failure
+from .ratelimit import limit_failure, transcript_failure
 from .recovery import plan_recovery
 from .references import refresh_references
 from .scheduler import Scheduler
@@ -1947,7 +1947,7 @@ class Engine:
             "harness.error",
             "harness.exited",
         }:
-            limited = self._worker_limit(run)
+            limited = self._worker_limit(run) or self._screen_limit(run)
             if limited:
                 observation["failure"] = limited.model_dump()
         self.tracer.ingest(run)
@@ -2013,6 +2013,18 @@ class Engine:
         except (OSError, ValueError):
             return None
         return transcript_failure(started.get("session_file"))
+
+    def _screen_limit(self, run):
+        """A provider limit shown on the worker terminal.
+
+        A session refused on its first request saves no transcript, so the
+        limit is only visible on screen; without this it reads as a generic
+        execution error and burns the item's recoveries.
+        """
+        screen = getattr(self.harness, "screen_text", None)
+        if screen is None:
+            return None
+        return limit_failure(screen(run["session"]) or "", "runtime")
 
     def _phase_timeout(self, work):
         run = self.state.get_run(work["current_run"])
