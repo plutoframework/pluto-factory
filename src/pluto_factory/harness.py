@@ -634,6 +634,23 @@ class PiHarness:
             )
         return identity_matches and value.get("task_started") is True
 
+    def _settled_with_report(self, assignment: dict) -> bool:
+        path = assignment.get("status_path")
+        if not path:
+            return False
+        try:
+            value = json.loads(Path(path).read_text())
+        except (OSError, json.JSONDecodeError):
+            return False
+        return (
+            isinstance(value, dict)
+            and value.get("assignment_id") == assignment["id"]
+            and value.get("generation") == assignment["generation"]
+            and value.get("state") == "settled"
+            and value.get("has_report") is True
+            and Path(assignment["report_path"]).exists()
+        )
+
     def screen_text(self, session: dict) -> str:
         """The worker terminal's visible text, or "" when unavailable."""
         address = (session or {}).get("address")
@@ -698,6 +715,11 @@ class PiHarness:
                 },
             }
         if not value.get("ended", True):
+            # A background shell the worker left running keeps the terminal
+            # "working" after its turn ended. Trust the Stop hook's record:
+            # a settled status with a report means the turn is over.
+            if self._settled_with_report(assignment):
+                return {"state": "settled"}
             return {"state": "working"}
         if status in {"idle", "done"}:
             if (
