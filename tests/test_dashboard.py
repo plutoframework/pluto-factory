@@ -828,3 +828,30 @@ def test_deduplicated_observations_keep_working_agent_fresh(tmp_path):
         == 1
     )
     state.close()
+
+
+def test_completed_upstream_sources_are_not_shown_as_waits(tmp_path):
+    home = registered(tmp_path)
+    state = State(home)
+    work = submit(
+        state,
+        depends_on_sources=[
+            "github:owner/project:1",
+            "github:owner/project:2",
+        ],
+    )
+    with state.db:
+        state.db.execute(
+            "INSERT INTO external_issues (key,slug,number,state) "
+            "VALUES ('github:owner/project:1','owner/project',1,'completed'),"
+            "('github:owner/project:2','owner/project',2,'open')"
+        )
+    data = DashboardData(tmp_path)
+    fid = data.state()["factories"][0]["id"]
+    deps = data.detail(fid, work["id"])["work"]["dependencies"]
+    states = {d["title"]: d["state"] for d in deps}
+    assert states == {
+        "source:github:owner/project:1": "completed",
+        "source:github:owner/project:2": "missing",
+    }
+    state.close()
