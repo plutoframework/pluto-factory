@@ -1073,6 +1073,49 @@ class GitHubAdapter:
             break
         return {"requested": requested, **status}
 
+    def close_satisfied_source(self, work, reason) -> dict:
+        """Close the source issue of an item completed as already delivered.
+
+        No PR of its own merged, so ``complete_sources`` never runs; without
+        this the issue stays open and consumers waiting on it stay blocked.
+        """
+        if not getattr(self.config, "close_source_issues", False):
+            return {"state": "disabled"}
+        payload = work.get("payload", {})
+        source = payload.get("source", "")
+        if not source.startswith("github:"):
+            return {"state": "not_github"}
+        configured = {value.lower(): value for value in self.github.values()}
+        slug = configured.get(source.removeprefix("github:").lower())
+        number = str(payload.get("delivery_key", ""))
+        if slug is None or not number.isdigit() or int(number) < 1:
+            return {"state": "out_of_scope"}
+        issue = self._json(
+            ["gh", "issue", "view", number, "--repo", slug, "--json", "state"]
+        )
+        if str(issue.get("state", "")).lower() != "closed":
+            self._run(
+                [
+                    "gh",
+                    "issue",
+                    "close",
+                    number,
+                    "--repo",
+                    slug,
+                    "--reason",
+                    "completed",
+                    "--comment",
+                    f"Already delivered; closed by the factory. {reason}"[
+                        :1000
+                    ],
+                ],
+                mutating=True,
+            )
+        return {
+            "state": "closed",
+            "url": f"https://github.com/{slug}/issues/{number}",
+        }
+
     def complete_sources(self, work) -> dict:
         if not getattr(self.config, "close_source_issues", False):
             return {"state": "disabled"}
