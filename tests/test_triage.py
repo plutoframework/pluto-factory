@@ -96,6 +96,16 @@ class TriageGh:
                 if permission is None:
                     return subprocess.CompletedProcess(argv, 1, "", "HTTP 404")
                 return ok(json.dumps({"permission": permission}))
+            if "/issues/" in endpoint and endpoint.rsplit("/", 1)[1].isdigit():
+                merged = getattr(self, "merged_pulls", {})
+                number = int(endpoint.rsplit("/", 1)[1])
+                if number in merged:
+                    return ok(
+                        json.dumps(
+                            {"pull_request": {"merged_at": merged[number]}}
+                        )
+                    )
+                return ok(json.dumps({"number": number}))
             return ok(json.dumps([self.issues]))
         if argv[:3] == ["gh", "issue", "view"]:
             number = int(argv[3])
@@ -605,3 +615,14 @@ def test_awaiting_human_with_withdrawn_question_retriages(tmp_path):
     poll(engine)
     assert len(seen) == 2  # nobody would answer: triage runs again
     assert gh.labels[1] == ["factory:ready"]
+
+
+def test_merged_pull_request_references_are_not_dependencies(tmp_path):
+    spec = {**SPEC, "spec": {**SPEC["spec"], "depends": ["#4", "#5"]}}
+    engine, gh, _ = setup(tmp_path, spec)
+    gh.merged_pulls = {5: "2026-11-16T02:07:12Z"}
+    issue = gh.add(1, author="owner-acct")
+    poll(engine)
+    issue["labels"] = [{"name": "factory:ready"}]
+    (submission,) = engine.tracker.adapter.poll()
+    assert submission.depends_on_sources == ["github:owner/core:4"]
